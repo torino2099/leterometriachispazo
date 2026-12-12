@@ -212,6 +212,11 @@ input:focus,button:focus-visible{outline:2px solid var(--bright);outline-offset:
   .slotrow{gap:7px}
   .row{grid-template-columns:30px 1fr 64px}
 }
+.per{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;font-size:14px;color:var(--muted)}
+.per select{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,215,0,.45);border-radius:10px;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer}
+.per select option{color:#111;background:#fff}
+.per small{color:var(--muted)}
+.per-row{display:flex;justify-content:center;margin:0 0 22px}
 </style>
 </head>
 <body>
@@ -245,6 +250,7 @@ input:focus,button:focus-visible{outline:2px solid var(--bright);outline-offset:
     <div class="wrap">
       <h2>📊 Dashboard Estadístico</h2>
       <p class="lead" id="statsLead"></p>
+      <div class="per-row" id="perStatsBox"></div>
       <div class="grid" id="statsGrid"></div>
     </div>
   </section>
@@ -587,6 +593,25 @@ async function sha256(str) {
   'use strict';
   const $ = id => document.getElementById(id);
   let draws = [], stats = null, curSig = '';
+  /* Periodo de análisis: solo los sorteos del último año, 2 años, etc. (hacia atrás desde el último sorteo). */
+  const PER = { stats: 'all', premier: 'all' }; let _px = null; const _pc = {};
+  function pdraws(per) {
+    if (!per || per === 'all') return draws;
+    if (_pc[per]) return _pc[per];
+    const last = draws[draws.length - 1].d, cut = (+last.slice(0, 4) - per) + last.slice(4);
+    let r = draws.filter(x => x.d > cut); if (r.length < 30) r = draws.slice(-30);
+    return _pc[per] = (r.length === draws.length ? draws : r);
+  }
+  function pctx() { const d = pdraws(PER.premier); if (!_px || _px.d !== d) _px = { d, st: computeStats(d) }; return _px; }
+  const perTxt = n => n === 1 ? 'del último año' : 'de los últimos ' + n + ' años';
+  const HX = () => PER.stats === 'all' ? 'históricamente' : 'en el periodo elegido';
+  function perSel(key, N) {
+    const span = (Date.parse(draws[draws.length - 1].d) - Date.parse(draws[0].d)) / 31557600000, sel = PER[key], opts = [['all', 'Todo el histórico']];
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25]) if (n < span || n === sel) opts.push([n, n === 1 ? 'Último año' : 'Últimos ' + n + ' años']);
+    return '<label class="per"><span>Periodo</span><select data-per="' + key + '" aria-label="Periodo de análisis">'
+      + opts.map(o => '<option value="' + o[0] + '"' + (String(o[0]) === String(sel) ? ' selected' : '') + '>' + o[1] + '</option>').join('')
+      + '</select><small>' + fmtInt(N) + ' sorteos</small></label>';
+  }
 
   /* ---------- helpers DOM ---------- */
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -674,16 +699,16 @@ async function sha256(str) {
   }
 
   function renderStats() {
-    stats = computeStats(draws);
-    const s = stats, g = $('statsGrid'); g.replaceChildren();
-    $('statsLead').textContent = 'Frecuencias históricas calculadas sobre ' + fmtInt(s.N) + ' sorteos (' + fmtInt(s.total) + ' números). Se recalculan automáticamente al cambiar los datos.';
+    const s = computeStats(pdraws(PER.stats)), g = $('statsGrid'); g.replaceChildren();
+    $('perStatsBox').innerHTML = perSel('stats', s.N);
+    $('statsLead').textContent = 'Frecuencias ' + (PER.stats === 'all' ? 'históricas' : perTxt(PER.stats)) + ' calculadas sobre ' + fmtInt(s.N) + ' sorteos (' + fmtInt(s.total) + ' números). Se recalculan automáticamente al cambiar los datos.';
     const maxF = s.ranking[0].f;
 
     // Calientes
-    let c = card('🔥', 'Top 10 Números Calientes', 'Los que más han salido históricamente');
+    let c = card('🔥', 'Top 10 Números Calientes', 'Los que más han salido ' + HX());
     bars(s.hot, maxF, s.total, c); g.appendChild(c);
     // Fríos
-    c = card('❄️', 'Top 10 Números Fríos', 'Los que menos han salido históricamente', 'cool');
+    c = card('❄️', 'Top 10 Números Fríos', 'Los que menos han salido ' + HX(), 'cool');
     bars(s.cold, maxF, s.total, c); g.appendChild(c);
     // Tríos
     c = card('🎯', 'Top 10 Tríos', 'Tres números que más han salido juntos');
@@ -764,14 +789,14 @@ async function sha256(str) {
   const f1 = x => x.toFixed(1);
   function curOpt() { const r = variantRange(VAR.big, VAR.small); return { rep: VAR.rep, lo: r.lo, hi: r.hi }; }
   function renderVariants() {
-    const box = $('variants'); if (!box || !stats) return;
-    const W0 = variantWeight(draws, stats, false, false, false), WS = variantWeight(draws, stats, VAR.rep, VAR.big, VAR.small);
-    const WV = { rep: variantWeight(draws, stats, true, false, false), big: variantWeight(draws, stats, false, true, false), small: variantWeight(draws, stats, false, false, true) };
+    const box = $('variants'); if (!box || !draws.length) return;
+    const P = pctx(), W0 = variantWeight(P.d, P.st, false, false, false), WS = variantWeight(P.d, P.st, VAR.rep, VAR.big, VAR.small);
+    const WV = { rep: variantWeight(P.d, P.st, true, false, false), big: variantWeight(P.d, P.st, false, true, false), small: variantWeight(P.d, P.st, false, false, true) };
     const mejor = ['rep', 'big', 'small'].reduce((a, k) => WV[k] > WV[a] ? k : a, 'rep');
     const opt = (k, t, s) => '<div class="opt"><label><input type="checkbox" data-var="' + k + '"' + (VAR[k] ? ' checked' : '') + '><span>' + t + '<small>' + s + '</small></span></label>'
       + '<span class="wp' + (mejor === k ? ' best' : '') + '" title="Peso promedio usando solo esta variante">Peso<b>' + f1(WV[k]) + '</b></span></div>';
     const shown = lastRes && lastRes.seqs.length ? lastRes.seqs.reduce((a, s) => a + s.w, 0) : null;
-    box.innerHTML = '<b class="so-t">Variantes</b>'
+    box.innerHTML = '<b class="so-t">Variantes</b>' + '<div class="per-row" style="flex-basis:100%;margin:0">' + perSel('premier', P.d.length) + '</div>'
       + opt('rep', 'Regla de números repetidos', 'No usar los de los últimos ' + CONFIG.EXCLUDE_DRAWS + ' sorteos; desmárcala para quitarla')
       + opt('big', 'Números grandes', 'Del ' + CONFIG.BIG_MIN + ' en adelante')
       + opt('small', 'Números chicos', 'Del 1 al ' + CONFIG.SMALL_MAX)
@@ -783,11 +808,18 @@ async function sha256(str) {
   document.addEventListener('change', e => {
     const t = e.target; if (!t || !t.dataset || !t.dataset.var) return;
     VAR[t.dataset.var] = !!t.checked;
-    if (lastRes && !premierBusy) { lastRes = generatePremier(draws, stats, null, curOpt()); showPremier(lastRes, true); }
+    if (lastRes && !premierBusy) { const P = pctx(); lastRes = generatePremier(P.d, P.st, null, curOpt()); showPremier(lastRes, true); }
     renderVariants();
     const c = $('variants').querySelector('[data-var="' + t.dataset.var + '"]'); if (c) c.focus({ preventScroll: true });
   });
-  function refresh() { renderHero(); renderStats(); lastRes = null; renderVariants(); }
+  function refresh() { _px = null; for (const k in _pc) delete _pc[k]; for (const k in _wCache) delete _wCache[k]; renderHero(); renderStats(); lastRes = null; renderVariants(); }
+  document.addEventListener('change', e => {
+    const t = e.target; if (!t || !t.dataset || !t.dataset.per) return;
+    const k = t.dataset.per; PER[k] = t.value === 'all' ? 'all' : +t.value;
+    if (k === 'stats') renderStats();
+    else { _px = null; if (lastRes && !premierBusy) { const P = pctx(); lastRes = generatePremier(P.d, P.st, null, curOpt()); showPremier(lastRes, true); } renderVariants(); }
+    const c = document.querySelector('select[data-per="' + k + '"]'); if (c) c.focus({ preventScroll: true });
+  });
 
   /* ---------- Premier ---------- */
   let premierBusy = false;
@@ -802,11 +834,11 @@ async function sha256(str) {
     const txt = el('div', 'scan-text', 'Iniciando escáner…');
     panel.append(slots, prog, txt); out.appendChild(panel);
     const rect = btn.getBoundingClientRect(); if (window.fxBurst) window.fxBurst(rect.left + rect.width / 2, rect.top + rect.height / 2, 60);
-    const msgs = ['Analizando ' + fmtInt(draws.length) + ' sorteos…', 'Ordenando calientes y fríos…', 'Aplicando regla de exclusión…', 'Ajustando suma hacia ' + CONFIG.TARGET_SUM + '…', 'Equilibrando pares e impares…', 'Sellando secuencias Premier…'];
+    const msgs = ['Analizando ' + fmtInt(pctx().d.length) + ' sorteos…', 'Ordenando calientes y fríos…', 'Aplicando regla de exclusión…', 'Ajustando suma hacia ' + CONFIG.TARGET_SUM + '…', 'Equilibrando pares e impares…', 'Sellando secuencias Premier…'];
     let mi = 0; txt.textContent = msgs[0];
     const spin = setInterval(() => cells.forEach(c => { c.textContent = pad(1 + Math.floor(Math.random() * 28)); }), 70);
     const talk = setInterval(() => { mi = Math.min(mi + 1, msgs.length - 1); txt.textContent = msgs[mi]; }, 470);
-    const result = generatePremier(draws, stats, null, curOpt());
+    const PC = pctx(), result = generatePremier(PC.d, PC.st, null, curOpt());
     setTimeout(() => { clearInterval(spin); clearInterval(talk); lastRes = result; showPremier(result); renderVariants(); premierBusy = false; btn.disabled = false; btn.textContent = '🔄 Generar otra Predicción Premier'; }, 2900);
   }
   function showPremier(res, quiet) {
